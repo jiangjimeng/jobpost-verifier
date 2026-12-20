@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JobPost Verifier — every claim, checked like a security finding</title>
+<style>
+  :root{--paper:#f6f1e7;--ink:#1d1a14;--muted:#6b6252;--line:#d8cdb6;--red:#b3261e;--amber:#9a6a00;--green:#1e6b34;--card:#fffdf7}
+  *{box-sizing:border-box} body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 Georgia,"Times New Roman",serif}
+  header{border-bottom:3px double var(--ink);padding:28px 20px 18px;text-align:center}
+  h1{margin:0;font-size:clamp(28px,5vw,44px);letter-spacing:.02em}
+  .tag{color:var(--muted);font-style:italic;margin-top:6px}
+  main{max-width:980px;margin:0 auto;padding:22px 18px 60px}
+  .examples{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+  button{font:inherit;cursor:pointer;background:var(--card);border:1px solid var(--ink);padding:8px 14px;border-radius:2px}
+  button:hover{background:#efe6d2} button.primary{background:var(--ink);color:var(--paper);font-weight:bold}
+  textarea{width:100%;min-height:150px;font:15px/1.6 ui-monospace,Menlo,Consolas,monospace;padding:14px;border:1px solid var(--ink);background:var(--card)}
+  .stamp{display:none;margin:22px 0;padding:16px 18px;border:3px solid;border-radius:4px;font-size:19px}
+  .stamp small{display:block;font-size:15px;margin-top:4px}
+  .stamp.no-go{color:var(--red);border-color:var(--red);background:#fdf0ee}
+  .stamp.caution{color:var(--amber);border-color:var(--amber);background:#fdf6e0}
+  .stamp.go{color:var(--green);border-color:var(--green);background:#edf6ee}
+  .stamp.empty{color:var(--muted);border-color:var(--muted)}
+  h2{font-size:21px;border-bottom:1px solid var(--line);padding-bottom:6px;margin:30px 0 12px}
+  table{width:100%;border-collapse:collapse;background:var(--card);font-size:15px}
+  th,td{border:1px solid var(--line);padding:9px 11px;text-align:left;vertical-align:top}
+  th{background:#efe6d2;font-variant:small-caps;letter-spacing:.04em}
+  .missing{color:var(--red);font-weight:bold}
+  .badge{display:inline-block;padding:1px 9px;border:1.5px solid;border-radius:99px;font-size:13px;font-weight:bold;white-space:nowrap}
+  .badge.verifiable{color:var(--green);border-color:var(--green)}
+  .badge.partial{color:var(--amber);border-color:var(--amber)}
+  .badge.unverifiable{color:#fff;background:var(--red);border-color:var(--red)}
+  .meter{height:12px;border:1px solid var(--ink);background:linear-gradient(90deg,#cfe3d2,#f3e2ae,#f2c1bc);position:relative;margin:8px 0 4px}
+  .meter i{position:absolute;top:-4px;width:3px;height:18px;background:var(--ink)}
+  ol{padding-left:22px} li{margin:7px 0}
+  .note{color:var(--muted);font-size:14px}
+  footer{border-top:1px solid var(--line);color:var(--muted);font-size:14px;text-align:center;padding:20px}
+  @media(max-width:640px){table{font-size:13px}th,td{padding:7px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>JobPost Verifier</h1>
+  <div class="tag">Every claim in a job post, checked like a security finding. · 逐条核验招聘帖的说法</div>
+</header>
+<main>
+  <p>Paste a part-time job listing (English or Chinese). The verifier extracts its claims,
+     scores how <em>verifiable</em> each one is, and gives a go / caution / no-go verdict —
+     entirely on your device. Nothing you paste leaves this page.</p>
+  <div class="examples">
+    <button data-example="scam">Example: scam post 诈骗帖</button>
+    <button data-example="legit">Example: legit post 正规帖</button>
+    <button data-example="vague">Example: vague post 残缺帖</button>
+  </div>
+  <textarea id="input" placeholder="Paste the job post here… / 把招聘帖粘贴到这里…"></textarea>
+  <p><button class="primary" id="run">Verify claims 核验</button>
+     <button id="copy" disabled>Copy Markdown report 复制报告</button>
+     <span class="note" id="copied"></span></p>
+
+  <div class="stamp" id="stamp"></div>
+
+  <section id="results" hidden>
+    <h2>On-device ML scam signal <span class="note">(Naive Bayes, supporting only — verdict is rule-based)</span></h2>
+    <div class="meter"><i id="needle"></i></div>
+    <div class="note" id="signalText"></div>
+
+    <h2>Extracted fields 字段抽取</h2>
+    <table><thead><tr><th>Field</th><th>Value</th><th>Status</th></tr></thead><tbody id="fields"></tbody></table>
+
+    <h2>Claim-by-claim verification 逐条核验表</h2>
+    <table><thead><tr><th>Claim 原文</th><th>Type</th><th>Verifiability</th><th>Reason 理由</th></tr></thead><tbody id="claims"></tbody></table>
+
+    <h2>Questions to ask the employer 向雇主提问清单</h2>
+    <ol id="questions"></ol>
+    <p class="note">A missing or vague answer is itself a finding. Never pay a deposit, never send a verification code, never move to off-platform chat before you can verify who the employer is.</p>
+  </section>
+</main>
+<footer>Built for ForgeHacks December 2026 (AI + Cybersecurity). On-device rules + Naive Bayes; no server, no tracking.</footer>
+
+<script type="module">
+import { analyze, toMarkdown, FIELDS, FIELD_LABELS } from "./engine.js";
+
+const EXAMPLES = {
+  scam: "兼职刷单日结800，先交押金后返利，加微信私聊，名额有限，轻松赚钱，无需经验。",
+  legit: "青禾餐饮有限公司招聘兼职服务员，门店地址解放街12号，时薪18元，每月10号发薪，每周3天可排班，联系电话13812345678，要求年满18岁有健康证，可到店面谈，无需任何费用。",
+  vague: "招兼职，工资面议，时间灵活，有意私信，待遇从优。",
+};
+const $ = (id) => document.getElementById(id);
+const esc = (s) => s.replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let lastReport = "";
+
+function render() {
+  const text = $("input").value;
+  const r = analyze(text);
+  const stamp = $("stamp");
+  stamp.className = "stamp " + r.verdict;
+  stamp.style.display = "block";
+  stamp.innerHTML = esc(r.summaryEn) + "<small>" + esc(r.summaryZh) + "</small>";
+  if (r.verdict === "empty") { $("results").hidden = true; $("copy").disabled = true; return; }
+  $("results").hidden = false;
+  $("needle").style.left = `calc(${(r.scamSignal * 100).toFixed(1)}% - 1px)`;
+  $("signalText").textContent = `Scam-signal probability ${(r.scamSignal * 100).toFixed(0)}% from wording alone. The verdict above comes from the claim table below, so you can see exactly why.`;
+  $("fields").innerHTML = FIELDS.map((f) => {
+    const v = r.fields[f];
+    return `<tr><td>${FIELD_LABELS[f].en} ${FIELD_LABELS[f].zh}</td><td>${v.value ? esc(v.value) : '<span class="missing">— missing 缺失</span>'}</td><td>${v.status}</td></tr>`;
+  }).join("");
+  $("claims").innerHTML = r.claims.map((c) =>
+    `<tr><td>${esc(c.claim)}</td><td>${esc(c.type)}</td><td><span class="badge ${c.verdict}">${c.verdict}${c.hard ? " ⚠" : ""}</span></td><td>${esc(c.reasonEn)}<br><span class="note">${esc(c.reasonZh)}</span></td></tr>`
+  ).join("");
+  $("questions").innerHTML = r.questions.length
+    ? r.questions.map((q) => `<li>${esc(q.en)}<br><span class="note">${esc(q.zh)}</span></li>`).join("")
+    : "<li>No open questions — every claim is checkable. Still confirm pay and schedule in writing.</li>";
+  lastReport = toMarkdown(r, text);
+  $("copy").disabled = false;
+  $("copied").textContent = "";
+}
+
+$("run").addEventListener("click", render);
+$("input").addEventListener("input", render);
+document.querySelectorAll("[data-example]").forEach((b) =>
+  b.addEventListener("click", () => { $("input").value = EXAMPLES[b.dataset.example]; render(); }));
+$("copy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(lastReport); $("copied").textContent = "Copied ✓"; }
+  catch { $("copied").textContent = "Copy blocked by browser — select the report from the repo README example instead."; }
+});
+
+// Deep-linkable demo states for screenshots / video: ?example=scam|legit|vague
+const demo = new URLSearchParams(location.search).get("example");
+if (demo && EXAMPLES[demo]) { $("input").value = EXAMPLES[demo]; render(); }
+</script>
+</body>
+</html>
